@@ -71,8 +71,8 @@ l1t::MuonStub L1TPhase2GMTEndcapStubProcessor::buildCSCOnlyStub(const CSCDetId& 
     tfLayer = 9;
 
   l1t::MuonStub stub(etaRegion, sector, tfLayer, tfLayer, phi, 0, tag, bx, quality, eta1, 0, 1, 0);
-
   stub.setOfflineQuantities(gp.phi().value(), 0.0, gp.eta(), 0.0);
+
   return stub;
 }
 
@@ -119,10 +119,9 @@ l1t::MuonStub L1TPhase2GMTEndcapStubProcessor::buildRPCOnlyStub(const RPCDetId& 
   else if (station == 1) //RE1/x
     tfLayer = 8;
 
-  l1t::MuonStub stub(etaRegion, sector, tfLayer, tfLayer, phi2, 0, tag, bx, quality, eta2, 0, 2, 0);
-  stub.setOfflineQuantities(0.0, gp.phi().value(), 0.0, gp.eta()); //offline quantities will be an independent reminder of csc or rpc
-  //std::cout<<"RPC detID: " << "station:" << detid.station() << " sector:" << detid.sector() << " subsector:" << detid.subsector() << " etaRegion:"<< etaRegion << " tfLayer" << tfLayer << " layer:" << detid.layer() << " roll:" << detid.roll() << " trIndex:" << detid.trIndex() << " chamberId:" << detid.chamberId() << std::endl;
-  
+  l1t::MuonStub stub(etaRegion, sector, tfLayer, tfLayer, phi2, 0, tag, bx, quality, eta2, 0, 1, 0); //intentionally putting phi2 and eta2 in the phi1 and eta1 spots since we are no longer using the 2 fields in the new tflayer scheme
+  stub.setOfflineQuantities(gp.phi().value(), 0.0, gp.eta(), 0.0);
+
   return stub;
 }
 
@@ -201,18 +200,18 @@ l1t::MuonStubCollection L1TPhase2GMTEndcapStubProcessor::clusterRPCStubs(const l
     l1t::MuonStubCollection freeRPC;
 
     int nRPC = 1;
-    float phiF = inRPC[0].offline_coord2();
-    float etaF = inRPC[0].offline_eta2();
+    float phiF = inRPC[0].offline_coord1();
+    float etaF = inRPC[0].offline_eta1();
     int phi = inRPC[0].coord1();
     int eta = inRPC[0].eta1();
 
     for (unsigned i = 1; i < inRPC.size(); ++i) {
-      if (fabs(deltaPhi(inRPC[0].offline_coord2(), inRPC[i].offline_coord2())) < phiMatch_ &&
+      if (fabs(deltaPhi(inRPC[0].offline_coord1(), inRPC[i].offline_coord1())) < phiMatch_ &&
           inRPC[0].depthRegion() == inRPC[i].depthRegion() &&
-          fabs(inRPC[0].offline_eta2() - inRPC[i].offline_eta2()) < etaMatch_ &&
+          fabs(inRPC[0].offline_eta1() - inRPC[i].offline_eta1()) < etaMatch_ &&
           inRPC[0].bxNum() == inRPC[i].bxNum()) {
-        phiF += inRPC[i].offline_coord2();
-        etaF += inRPC[i].offline_eta2();
+        phiF += inRPC[i].offline_coord1();
+        etaF += inRPC[i].offline_eta1();
         phi += inRPC[i].coord1();
         eta += inRPC[i].eta1();
         nRPC++;
@@ -228,12 +227,12 @@ l1t::MuonStubCollection L1TPhase2GMTEndcapStubProcessor::clusterRPCStubs(const l
 		       0,
                        0,
                        inRPC[0].bxNum(),
-                       2,
+                       1,
                        eta / nRPC,
 		       0,
-                       2,
+                       1,
                        0);
-    stub.setOfflineQuantities(0.0, phiF / nRPC, 0.0, etaF / nRPC);
+    stub.setOfflineQuantities(phiF / nRPC, 0.0, etaF / nRPC, 0.0);
     out.push_back(stub);
     inRPC = freeRPC;
   };

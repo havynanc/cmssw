@@ -83,7 +83,7 @@ Phase2L1TGMTStubProducer::~Phase2L1TGMTStubProducer() {
 l1t::MuonStubCollection Phase2L1TGMTStubProducer::convertToTPS(const l1t::MuonStub& stub) {
   uint tfLayer1 = 2 * (stub.depthRegion() - 1);
   uint tfLayer2 = 2 * (stub.depthRegion() - 1) + 1;
-  int eta = (stub.etaQuality() == 0) ? stub.eta1() : stub.eta2();
+  int eta = (stub.etaQuality() == 0) ? stub.eta1() : stub.eta2(); // eta1 is always coarse; eta2 is fine if possible else coarse (indicated by etaQuality) (same for offline etas)
   l1t::MuonStub stub1(stub.etaRegion(),
                       stub.phiRegion(),
                       tfLayer1,
@@ -92,7 +92,7 @@ l1t::MuonStubCollection Phase2L1TGMTStubProducer::convertToTPS(const l1t::MuonSt
                       0,  // no longer use coord2
                       stub.id(),
                       stub.bxNum(),
-                      0x1,  //for track matching // revisit this (quality)
+                      0x1,  //for track matching (always have phi)
                       eta,
                       0, //no longer use eta2
                       stub.etaQuality(),
@@ -105,13 +105,13 @@ l1t::MuonStubCollection Phase2L1TGMTStubProducer::convertToTPS(const l1t::MuonSt
                       0,  // no longer use coord2
                       stub.id(),
                       stub.bxNum(),
-                      0x2,  //for track matching // revisit this (quality)
+                      0x1,  //for track matching (always have phib for barrel)
                       eta,
                       0, //no longer use eta2
                       stub.etaQuality(),
                       stub.type());
-  stub1.setOfflineQuantities(stub.offline_coord1(), 0.0, stub.offline_eta1(), stub.offline_eta2());
-  stub2.setOfflineQuantities(0.0, stub.offline_coord2(), stub.offline_eta1(), stub.offline_eta2()); //offline quantities will be an independent reminder of if phi or phib, and both etas filled will indicate barrel
+  stub1.setOfflineQuantities(stub.offline_coord1(), 0.0, stub.offline_eta2(), 0.0);
+  stub2.setOfflineQuantities(stub.offline_coord2(), 0.0, stub.offline_eta2(), 0.0);
   l1t::MuonStubCollection pair;
   pair.push_back(stub1);
   pair.push_back(stub2);
