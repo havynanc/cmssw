@@ -83,7 +83,7 @@ Phase2L1TGMTStubProducer::~Phase2L1TGMTStubProducer() {
 l1t::MuonStubCollection Phase2L1TGMTStubProducer::convertToTPS(const l1t::MuonStub& stub) {
   uint tfLayer1 = 2 * (stub.depthRegion() - 1);
   uint tfLayer2 = 2 * (stub.depthRegion() - 1) + 1;
-  int eta=L1TPhase2GMTBarrelStubProcessor::zToEta(stub.eta1(), stub.depthRegion()); //stub.eta1() is z.
+  int eta = (stub.etaQuality() == 0) ? stub.eta1() : stub.eta2();
   l1t::MuonStub stub1(stub.etaRegion(),
                       stub.phiRegion(),
                       tfLayer1,
@@ -95,7 +95,7 @@ l1t::MuonStubCollection Phase2L1TGMTStubProducer::convertToTPS(const l1t::MuonSt
                       0x1,  //for track matching // revisit this (quality)
                       eta,
                       0, //no longer use eta2
-                      0x1, //revist this
+                      stub.etaQuality(),
                       stub.type());
   l1t::MuonStub stub2(stub.etaRegion(),
                       stub.phiRegion(),
@@ -108,7 +108,7 @@ l1t::MuonStubCollection Phase2L1TGMTStubProducer::convertToTPS(const l1t::MuonSt
                       0x2,  //for track matching // revisit this (quality)
                       eta,
                       0, //no longer use eta2
-                      0x1, //revist this
+                      stub.etaQuality(),
                       stub.type());
   stub1.setOfflineQuantities(stub.offline_coord1(), 0.0, stub.offline_eta1(), stub.offline_eta2());
   stub2.setOfflineQuantities(0.0, stub.offline_coord2(), stub.offline_eta1(), stub.offline_eta2()); //offline quantities will be an independent reminder of if phi or phib, and both etas filled will indicate barrel

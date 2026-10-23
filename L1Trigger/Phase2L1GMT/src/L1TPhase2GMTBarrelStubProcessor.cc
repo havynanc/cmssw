@@ -156,12 +156,14 @@ l1t::MuonStub L1TPhase2GMTBarrelStubProcessor::buildStubwithZandkSlope(const L1P
   if (k_centerDigi < -(1 << 15)) {
 	k_centerDigi = -(1 << 15);
 	}
-  // check if theta digi exists with non-default constructor quality --> use z, k with etaQuality=3 from theta digi.
+  // check if theta digi exists with non-default constructor quality --> use z, k with etaQuality=1 from theta digi.
   // if theta digi has no real data, use z_center and slope which points to origin with etaQuality=0..
-  // stub set to etaQuality==3 if theta digi exists, 0 if not.
+  // stub set to etaQuality==1 if theta digi exists, 0 if not.
   if (pairs.thetaDigi().quality() >= 0) {
-	stub.setEta(stub.eta1(), stub.eta2(), 3);
+	int fine_eta = zToEta(z, station)
+	stub.setEta(stub.eta1(), fine_eta, 1);
 	stub.setZandkSlope(z, k);
+	stub.setOfflineQuantities(stub.offline_coord1(), stub.offline_coord2(), stub.offline_eta1(), fine_eta * etaLSB_);
   } else {
 	stub.setZandkSlope(z_centerDigi, k_centerDigi);
   }
