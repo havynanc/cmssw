@@ -160,7 +160,7 @@ l1t::MuonStub L1TPhase2GMTBarrelStubProcessor::buildStubwithZandkSlope(const L1P
   // if theta digi has no real data, use z_center and slope which points to origin with etaQuality=0..
   // stub set to etaQuality==1 if theta digi exists, 0 if not.
   if (pairs.thetaDigi().quality() >= 0) {
-	int fine_eta = zToEta(z, station)
+	int fine_eta = zToEta(z, station);
 	stub.setEta(stub.eta1(), fine_eta, 1);
 	stub.setZandkSlope(z, k);
 	stub.setOfflineQuantities(stub.offline_coord1(), stub.offline_coord2(), stub.offline_eta1(), fine_eta * etaLSB_);
