@@ -1,5 +1,8 @@
 #include "L1Trigger/Phase2L1GMT/interface/L1TPhase2GMTEndcapStubProcessor.h"
 #include "L1Trigger/L1TMuon/interface/MuonTriggerPrimitive.h"
+#include "Geometry/RPCGeometry/interface/RPCGeometry.h"
+#include "Geometry/RPCGeometry/interface/RPCRoll.h"
+#include "Geometry/CommonTopologies/interface/StripTopology.h"
 #include <cmath>
 #include <iostream>
 #include <string>
@@ -80,7 +83,16 @@ l1t::MuonStub L1TPhase2GMTEndcapStubProcessor::buildRPCOnlyStub(const RPCDetId& 
                                                                 const RPCDigi& digi,
                                                                 const L1TMuon::GeometryTranslator* translator) {
   L1TMuon::TriggerPrimitive primitive(detid, digi);
-  const GlobalPoint& gp = translator->getGlobalPoint(primitive);
+  GlobalPoint gp = translator->getGlobalPoint(primitive);
+
+  // iRPC digis also measure the position along the strip, but the translator always uses the centre of the strip
+  if (digi.hasY()) {
+    const RPCRoll* roll = translator->getRPCGeometry().roll(detid);
+    const StripTopology& topology = roll->specificTopology();
+    // same strip convention as the translator (strip starts from 1), y is relative to the centre of the strip
+    const MeasurementPoint mp(digi.strip() - 0.5f, digi.coordinateY() / topology.stripLength());
+    gp = roll->surface().toGlobal(topology.localPosition(mp));
+  }
 
   int phi2 = int(gp.phi().value() / coord2LSB_);
   while (phi2 < -std::pow(2, Phase2L1GMT::BITSSTUBCOORD-1)) {
