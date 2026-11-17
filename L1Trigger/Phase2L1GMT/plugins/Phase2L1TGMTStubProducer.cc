@@ -88,7 +88,7 @@ l1t::MuonStubCollection Phase2L1TGMTStubProducer::convertToTPS(const l1t::MuonSt
                       stub.phiRegion(),
                       tfLayer1,
                       tfLayer1,
-                      stub.coord1() / 256,  // 10 bits
+                      stub.coord1() >> 8,  // 18 -> 10 bits corresponding to phi in [-pi, pi) rad
                       0,  // no longer use coord2
                       stub.id(),
                       stub.bxNum(),
@@ -101,7 +101,7 @@ l1t::MuonStubCollection Phase2L1TGMTStubProducer::convertToTPS(const l1t::MuonSt
                       stub.phiRegion(),
                       tfLayer2,
                       tfLayer2,
-                      stub.coord2() / 256,  // 10 bits
+                      stub.coord2() >> 3,  // 13 -> 10 bits corresponding to phib in [-2, 2) rad
                       0,  // no longer use coord2
                       stub.id(),
                       stub.bxNum(),
