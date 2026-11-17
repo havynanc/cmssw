@@ -160,10 +160,12 @@ l1t::MuonStub L1TPhase2GMTBarrelStubProcessor::buildStubwithZandkSlope(const L1P
   // if theta digi has no real data, use z_center and slope which points to origin with etaQuality=0..
   // stub set to etaQuality==1 if theta digi exists, 0 if not.
   if (pairs.thetaDigi().quality() >= 0) {
-	int fine_eta = zToEta(z, station);
+	int fine_eta_full = zToEta(z, station);
+  int fine_eta = fine_eta_full >> (Phase2L1GMT::BITSETA - Phase2L1GMT::BITSSTUBETA);
 	stub.setEta(stub.eta1(), fine_eta, 1);
 	stub.setZandkSlope(z, k);
-	stub.setOfflineQuantities(stub.offline_coord1(), stub.offline_coord2(), stub.offline_eta1(), fine_eta * etaLSB_);
+  // set online eta with stub precision and offline with tracker precision (should be more than we need)
+	stub.setOfflineQuantities(stub.offline_coord1(), stub.offline_coord2(), stub.offline_eta1(), fine_eta_full * (etaLSB_ / std::pow(2, (Phase2L1GMT::BITSETA - Phase2L1GMT::BITSSTUBETA))));
   } else {
 	stub.setZandkSlope(z_centerDigi, k_centerDigi);
   }
@@ -247,7 +249,7 @@ int L1TPhase2GMTBarrelStubProcessor::zToEta(int z, int station) {
   int addr = (z<0 ? -z:z)>>Phase2L1GMT::zToEtaShift;
   if (addr >= Phase2L1GMT::zToEtaBins)
     addr = Phase2L1GMT::zToEtaBins-1; //clamp addr to edges if overflow
-  int eta = (Phase2L1GMT::zToEtaLUT[station-1][addr]) >> (Phase2L1GMT::BITSETA - Phase2L1GMT::BITSSTUBETA); //look up eta given r,z
+  int eta = (Phase2L1GMT::zToEtaLUT[station-1][addr]); //look up eta given r,z with 13 bit precision (matches tracker eta)
   return z<0 ? -eta:eta; //put sign back onto eta so LUT only needs to store half as many nubmers
 }
 
