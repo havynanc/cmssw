@@ -2,6 +2,16 @@
 #include "L1Trigger/L1TMuon/interface/MuonTriggerPrimitive.h"
 #include "Geometry/RPCGeometry/interface/RPCGeometry.h"
 #include "Geometry/RPCGeometry/interface/RPCRoll.h"
+#include "Geometry/GEMGeometry/interface/GEMGeometry.h"
+#include "Geometry/GEMGeometry/interface/GEMEtaPartition.h"
+#include "Geometry/GEMGeometry/interface/GEMSuperChamber.h"
+#include "Geometry/GEMGeometry/interface/GEMChamber.h"
+#include "DataFormats/GEMDigi/interface/GEMPadDigi.h"
+#include "Geometry/CSCGeometry/interface/CSCGeometry.h"
+#include "Geometry/CSCGeometry/interface/CSCChamber.h"
+#include "Geometry/CSCGeometry/interface/CSCLayer.h"
+#include "DataFormats/CSCDigi/interface/CSCConstants.h"
+#include "L1Trigger/CSCTriggerPrimitives/interface/CSCPatternBank.h"
 #include "Geometry/CommonTopologies/interface/StripTopology.h"
 #include <cmath>
 #include <iostream>
@@ -34,7 +44,28 @@ l1t::MuonStub L1TPhase2GMTEndcapStubProcessor::buildCSCOnlyStub(const CSCDetId& 
 
   L1TMuon::TriggerPrimitive primitive(detid, digi);
 
-  const GlobalPoint& gp = translator->getGlobalPoint(primitive);
+  GlobalPoint gp = translator->getGlobalPoint(primitive);
+
+  // the translator passes the LCT key wire group (counts from 0) straight to the CSC geometry (wire groups count from 1),
+  // so the stub sits one wire group too close to the beam; shift it by the difference between the two wire groups at the same strip
+  // read everything from the trigger primitive, which already applies the ME1/1a (ring 4, strip - 128) convention used by the translator
+  const CSCChamber* cscchamber = translator->getCSCGeometry().chamber(primitive.detId<CSCDetId>());
+  if (cscchamber != nullptr) {
+    const CSCLayer* layer = cscchamber->layer(CSCConstants::KEY_ALCT_LAYER);  // same key layer as the translator
+    const CSCLayerGeometry* layer_geom = layer->geometry();
+    const int keyWG = primitive.getCSCData().keywire;
+    if (keyWG + 1 <= layer_geom->numberOfWireGroups()) {
+      // same strip as the translator (geom starts from 1)
+      const unsigned halfstrip_offs = static_cast<unsigned>(0.5 + primitive.getCSCData().strip +
+                                                            CSCPatternBank::getLegacyPosition(primitive.getCSCData().pattern));
+      const int strip = halfstrip_offs / 2 + 1;
+      const GlobalPoint gp_old = layer->surface().toGlobal(layer_geom->stripWireGroupIntersection(strip, keyWG));
+      const GlobalPoint gp_new = layer->surface().toGlobal(layer_geom->stripWireGroupIntersection(strip, keyWG + 1));
+      // keep the translator's half-strip phi offset, take r and z from the correct wire group
+      gp = GlobalPoint(
+          GlobalPoint::Polar(gp_new.theta(), gp.phi().value() + (gp_new.phi().value() - gp_old.phi().value()), gp_new.mag()));
+    }
+  }
 
   int phi = int(gp.phi().value() / coord1LSB_);
   while (phi < -std::pow(2, Phase2L1GMT::BITSSTUBCOORD-1)) {
@@ -143,7 +174,30 @@ l1t::MuonStub L1TPhase2GMTEndcapStubProcessor::buildME0OnlyStub(const GEMDetId& 
                                                                 unsigned int tag) {
 
   L1TMuon::TriggerPrimitive primitive(detid, digi);
-  const GlobalPoint& gp = translator->getGlobalPoint(primitive);
+  GlobalPoint gp = translator->getGlobalPoint(primitive);
+
+  // an odd GE0 partition means the segment crosses the boundary between rolls (partition >> 1) + 1 and (partition >> 1) + 2
+  // (GE0TriggerPseudoBuilder), but the translator drops the half-roll bit and uses the centre of the first roll, so move to the boundary
+  if (digi.getPartition() % 2 == 1) {
+    const GEMSuperChamber* superchamber = translator->getGEMGeometry().superChamber(detid);
+    const GEMChamber* keylayer = (superchamber != nullptr) ? superchamber->chamber(3) : nullptr;  // same key layer as the translator
+    if (keylayer != nullptr) {
+      const int iroll = (digi.getPartition() >> 1) + 1;
+      const GEMEtaPartition* roll1 = keylayer->etaPartition(iroll);
+      const GEMEtaPartition* roll2 = keylayer->etaPartition(iroll + 1);
+      if (roll1 != nullptr && roll2 != nullptr) {
+        // same strip convention as the translator (half-strip precision, strip starts from 0)
+        const float strip = (digi.getPhiposition() >> 1) + 0.25f + (digi.getPhiposition() & 0x1) * 0.5f;
+        const GlobalPoint gp1 = roll1->surface().toGlobal(roll1->centreOfStrip(strip));
+        const GlobalPoint gp2 = roll2->surface().toGlobal(roll2->centreOfStrip(strip));
+        // the shared edge sits half a roll height from each centre, and neighbouring rolls can have different heights
+        const float h1 = roll1->specificTopology().stripLength();
+        const float h2 = roll2->specificTopology().stripLength();
+        const float w = h1 / (h1 + h2);
+        gp = GlobalPoint(gp1.x() + w * (gp2.x() - gp1.x()), gp1.y() + w * (gp2.y() - gp1.y()), gp1.z() + w * (gp2.z() - gp1.z()));
+      }
+    }
+  }
 
   int phi = int(gp.phi().value() / coord1LSB_);
   while (phi < -std::pow(2, Phase2L1GMT::BITSSTUBCOORD-1)) {
@@ -172,7 +226,22 @@ l1t::MuonStub L1TPhase2GMTEndcapStubProcessor::buildGEMOnlyStub(const GEMDetId& 
                                                                 const L1TMuon::GeometryTranslator* translator,
                                                                 unsigned int tag) {
   L1TMuon::TriggerPrimitive primitive(detid, digi);
-  const GlobalPoint& gp = translator->getGlobalPoint(primitive);
+  GlobalPoint gp = translator->getGlobalPoint(primitive);
+
+  // with 16 GE2/1 eta partitions, the pads of partitions 2n-1 and 2n are merged into partition 2n-1 (GEMPadDigiProducer::buildPads16GE21),
+  // but the translator always uses the centre of partition 2n-1, so move to the midpoint of the pair
+  if (detid.isGE21() && digi.nPartitions() == GEMPadDigi::NumberPartitions::GE21SplitStrip && detid.roll() % 2 == 1) {
+    const GEMDetId pairid(detid.region(), detid.ring(), detid.station(), detid.layer(), detid.chamber(), detid.roll() + 1);
+    const GEMEtaPartition* roll1 = translator->getGEMGeometry().etaPartition(detid);
+    const GEMEtaPartition* roll2 = translator->getGEMGeometry().etaPartition(pairid);
+    if (roll1 != nullptr && roll2 != nullptr) {
+      // same pad convention as the translator (pad starts from 0, centre of the cluster)
+      const float pad = 0.5f * (digi.pads().front() + digi.pads().back()) + 0.5f;
+      const GlobalPoint gp1 = roll1->surface().toGlobal(roll1->centreOfPad(pad));
+      const GlobalPoint gp2 = roll2->surface().toGlobal(roll2->centreOfPad(pad));
+      gp = GlobalPoint(0.5f * (gp1.x() + gp2.x()), 0.5f * (gp1.y() + gp2.y()), 0.5f * (gp1.z() + gp2.z()));
+    }
+  }
 
   int phi = int(gp.phi().value() / coord1LSB_);
   while (phi < -std::pow(2, Phase2L1GMT::BITSSTUBCOORD-1)) {
