@@ -38,17 +38,19 @@ namespace Phase2L1GMT {
   const int BITSMUONBX = 3;
 
   //PreTrackMatherdMuon
+  const int BITSSINGLEMATCHQUALITY = 3;
   const int BITSMATCHQUALITY = 9;
   const int BITSMUONBETA = 4;
 
   //Track Muon Match
   const int BITSSIGMAETA = 4;
-  const int BITSSIGMACOORD = 4;
+  const int BITSSIGMACOORD = 5;
   const int BITSPROPCOORD = 6;
+  const int BITSPROPETA = 6;
   const int BITSPROPSIGMACOORD_A = 6;
   const int BITSPROPSIGMACOORD_B = 6;
-  const int BITSPROPSIGMAETA_A = 5;
-  const int BITSPROPSIGMAETA_B = 5;
+  const int BITSPROPSIGMAETA_A = 6;
+  const int BITSPROPSIGMAETA_B = 6;
 
   // OUTPUT Dataformat
   // Bitwidth for standalone muons to CL1 and GT
@@ -82,11 +84,10 @@ namespace Phase2L1GMT {
   const float maxZ0_ = 25.6;
   const float maxD0_ = 15.36;
   // Updated barrelLimit according to Karol, https://indico.cern.ch/event/1113802/#1-phase2-gmt-performance-and-i
-  const int barrelLimit0_ = 1.4 / 0.00076699039 / 8;
-  const int barrelLimit1_ = 1.1 / 0.00076699039 / 8;
-  const int barrelLimit2_ = 0.95 / 0.00076699039 / 8;
-  const int barrelLimit3_ = 0.95 / 0.00076699039 / 8;
-  const int barrelLimit4_ = 0;
+  // Updated and tweaked to match the new 10 layer convention
+  const unsigned int NTFLAYERS = 10;
+  const unsigned int BARRELLIMITS[NTFLAYERS] = {228, 228, 179, 179, 154, 154, 140, 140, 0, 0};
+  const bool PHIBLAYERS[NTFLAYERS] = {false, true, false, true, false, true, false, true, false, false};
 
   // LSB
   const float LSBpt = 0.03125;

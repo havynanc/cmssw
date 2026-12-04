@@ -134,23 +134,38 @@ l1t::SAMuonRefVector TPS::associateMuonsWithNonant(const l1t::SAMuonRefVector& m
   return out;
 }
 
+//note to self: make this better by considering a maximal propagation per layer and barrel/endcap
+//using stub phi (phi region center and radius for phib stubs), nonant center, and nonant radius
+//i really really really dont think we should do phi stubs by searching the phi stubs for matching address in firmware
 l1t::MuonStubRefVector TPS::associateStubsWithNonant(const l1t::MuonStubRefVector& allStubs, uint processor) {
   l1t::MuonStubRefVector out;
 
   ap_int<BITSSTUBCOORD> center = ap_int<BITSSTUBCOORD>((processor * 910) / 8);  //was 32
 
   for (const auto& s : allStubs) {
-    ap_int<BITSSTUBCOORD> phi = 0;
-    if (s->quality() & 0x1)
-      phi = s->coord1();
-    else
-      phi = s->coord2();
+    //barrel phib stubs have no phi of their own, they follow their phi partner below
+    if (isPhibStub(s))
+      continue;
+    ap_int<BITSSTUBCOORD> phi = s->coord1();
 
     ap_int<BITSSTUBCOORD> deltaPhi = phi - center;
     ap_uint<BITSSTUBCOORD - 1> absDeltaPhi =
         (deltaPhi < 0) ? ap_uint<BITSSTUBCOORD - 1>(-deltaPhi) : ap_uint<BITSSTUBCOORD - 1>(deltaPhi);
     if (absDeltaPhi < 284)  //was 284 //was 168 //was 42
       out.push_back(s);
+  }
+
+  //add the barrel phib stubs whose phi partner (same address, layer below) was associated with this nonant
+  uint nPhiStubs = out.size();
+  for (const auto& s : allStubs) {
+    if (!isPhibStub(s))
+      continue;
+    for (uint i = 0; i < nPhiStubs; ++i) {
+      if (out[i]->isBarrel() && (out[i]->tfLayer() + 1 == s->tfLayer()) && (out[i]->address() == s->address())) {
+        out.push_back(s);
+        break;
+      }
+    }
   }
   return out;
 }

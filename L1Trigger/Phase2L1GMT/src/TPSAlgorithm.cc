@@ -33,7 +33,7 @@ std::vector<PreTrackMatchedMuon> TPSAlgorithm::cleanNeighbor(const std::vector<P
     if (verbose_ == 1) {
       muons[i].print();
     }
-    ap_uint<5> mask = 0x1f;
+    ap_uint<NTFLAYERS> mask = 0x3ff;
     for (uint j = 0; j < muonsPrevious.size(); ++j) {
       mask = mask & cleanMuon(muons[i], muonsPrevious[j], equality);
     }
@@ -67,18 +67,11 @@ std::vector<PreTrackMatchedMuon> TPSAlgorithm::cleanAll(std::vector<PreTrackMatc
     if (verbose_ == 1) {
       muons[i].print();
     }
-    ap_uint<5> mask = 0x1f;
+    ap_uint<NTFLAYERS> mask = 0x3ff;
     for (uint j = 0; j < muons.size(); ++j) {
       if (i == j)
         continue;
-      bool muons_equal =
-          ((muons[i].charge() == muons[j].charge()) && (muons[i].pt() == muons[j].pt()) &&
-           (muons[i].phi() == muons[j].phi()) && (muons[i].eta() == muons[j].eta()) &&
-           (muons[i].z0() == muons[j].z0()) && (muons[i].d0() == muons[j].d0()) &&
-           (muons[i].beta() == muons[j].beta()) && (muons[i].isGlobalMuon() == muons[j].isGlobalMuon()) &&
-           (muons[i].stubID0() == muons[j].stubID0()) && (muons[i].stubID1() == muons[j].stubID1()) &&
-           (muons[i].stubID2() == muons[j].stubID2()) && (muons[i].stubID3() == muons[j].stubID3()) &&
-           (muons[i].stubID4() == muons[j].stubID4()));
+      bool muons_equal = isDuplicate(muons[i], muons[j]);
       bool equality = (muons_equal && (i < j));
       mask = mask & cleanMuon(muons[i], muons[j], equality);  //only the first duplicate survives
     }
@@ -114,12 +107,10 @@ std::vector<l1t::TrackerMuon> TPSAlgorithm::convert(const std::vector<PreTrackMa
                               << "    charge = " << mu.charge() << "\n"
                               << "    stub ids: "
                               << "\n"
-                              << "        id0 = " << mu.stubID0() << "\n"
-                              << "        id1 = " << mu.stubID1() << "\n"
-                              << "        id2 = " << mu.stubID2() << "\n"
-                              << "        id3 = " << mu.stubID3() << "\n"
-                              << "        id4 = " << mu.stubID4() << "\n"
-                              << "    stub addresses: "
+                              << std::flush;
+      for (uint i = 0; i < NTFLAYERS; ++i)
+        edm::LogInfo("TPSAlgo") << "        id" << i << " = " << mu.stubID(i) << "\n" << std::flush;
+      edm::LogInfo("TPSAlgo") << "    stub addresses: "
                               << "\n"
                               << std::flush;
       for (const auto& stub : mu.stubs())
@@ -142,13 +133,9 @@ std::vector<l1t::TrackerMuon> TPSAlgorithm::convert(const std::vector<PreTrackMa
     uint matchMask = mu.matchMask();
     uint cleanMask = mu.cleanMask();
 
-    for (uint i = 0; i < 5; i = i + 1) {
-      if (cleanMask & (1 << i)) {
-        for (uint j = 2 * i; j < 2 * i + 2; j = j + 1) {
-          if (matchMask & (1 << j))
-            matches++;
-        }
-      }
+    for (uint i = 0; i < NTFLAYERS; i = i + 1) {
+      if ((cleanMask & (1 << i)) && (matchMask & (1 << i)))
+        matches++;
     }
     muon.setNumberOfMatches(matches);
     out.push_back(muon);
@@ -208,93 +195,134 @@ std::vector<l1t::TrackerMuon> TPSAlgorithm::sort(std::vector<l1t::TrackerMuon>& 
   return out;
 }
 
-propagation_t TPSAlgorithm::propagate(const ConvertedTTTrack& track, uint layer) const {
-  static const std::array<const ap_uint<BITSPROPCOORD>*, 5> lt_prop1_coord1 = {
-      {lt_prop1_coord1_0, lt_prop1_coord1_1, lt_prop1_coord1_2, lt_prop1_coord1_3, lt_prop1_coord1_4}};
-  static const std::array<const ap_uint<BITSPROPCOORD>*, 5> lt_prop1_coord2 = {
-      {lt_prop1_coord2_0, lt_prop1_coord2_1, lt_prop1_coord2_2, lt_prop1_coord2_3, lt_prop1_coord2_4}};
-  static const std::array<const ap_uint<BITSPROPCOORD>*, 5> lt_prop2_coord1 = {
-      {lt_prop2_coord1_0, lt_prop2_coord1_1, lt_prop2_coord1_2, lt_prop2_coord1_3, lt_prop2_coord1_4}};
-  static const std::array<const ap_uint<BITSPROPCOORD>*, 5> lt_prop2_coord2 = {
-      {lt_prop2_coord2_0, lt_prop2_coord2_1, lt_prop2_coord2_2, lt_prop2_coord2_3, lt_prop2_coord2_4}};
-  static const std::array<const ap_uint<BITSPROPCOORD>*, 5> lt_prop3_coord1 = {
-      {lt_prop3_coord1_0, lt_prop3_coord1_1, lt_prop3_coord1_2, lt_prop3_coord1_3, lt_prop3_coord1_4}};
-  static const std::array<const ap_uint<BITSPROPCOORD>*, 5> lt_prop3_coord2 = {
-      {lt_prop3_coord2_0, lt_prop3_coord2_1, lt_prop3_coord2_2, lt_prop3_coord2_3, lt_prop3_coord2_4}};
+template <unsigned int layer>
+propagation_t TPSAlgorithm::propagate(const ConvertedTTTrack& track) const {
+  using Bits = PropagationBits<layer>;
 
-  static const std::array<const ap_uint<BITSPROPSIGMACOORD_A>*, 5> lt_res0_coord1 = {
-      {lt_res0_coord1_0, lt_res0_coord1_1, lt_res0_coord1_2, lt_res0_coord1_3, lt_res0_coord1_4}};
-  static const std::array<const ap_uint<BITSPROPSIGMACOORD_B>*, 5> lt_res1_coord1 = {
-      {lt_res1_coord1_0, lt_res1_coord1_1, lt_res1_coord1_2, lt_res1_coord1_3, lt_res1_coord1_4}};
-  static const std::array<const ap_uint<BITSPROPSIGMACOORD_A>*, 5> lt_res0_coord2 = {
-      {lt_res0_coord2_0, lt_res0_coord2_1, lt_res0_coord2_2, lt_res0_coord2_3, lt_res0_coord2_4}};
-  static const std::array<const ap_uint<BITSPROPSIGMACOORD_B>*, 5> lt_res1_coord2 = {
-      {lt_res1_coord2_0, lt_res1_coord2_1, lt_res1_coord2_2, lt_res1_coord2_3, lt_res1_coord2_4}};
+  static const std::array<const ap_uint<BITSPROPCOORD>*, NTFLAYERS> lt_prop1_phi = {{lt_prop1_0_phi,
+                                                                                     lt_prop1_1_phi,
+                                                                                     lt_prop1_2_phi,
+                                                                                     lt_prop1_3_phi,
+                                                                                     lt_prop1_4_phi,
+                                                                                     lt_prop1_5_phi,
+                                                                                     lt_prop1_6_phi,
+                                                                                     lt_prop1_7_phi,
+                                                                                     lt_prop1_8_phi,
+                                                                                     lt_prop1_9_phi}};
+  static const std::array<const ap_uint<BITSPROPCOORD>*, NTFLAYERS> lt_prop2_phi = {{lt_prop2_0_phi,
+                                                                                     lt_prop2_1_phi,
+                                                                                     lt_prop2_2_phi,
+                                                                                     lt_prop2_3_phi,
+                                                                                     lt_prop2_4_phi,
+                                                                                     lt_prop2_5_phi,
+                                                                                     lt_prop2_6_phi,
+                                                                                     lt_prop2_7_phi,
+                                                                                     lt_prop2_8_phi,
+                                                                                     lt_prop2_9_phi}};
+  static const std::array<const ap_uint<BITSPROPCOORD>*, NTFLAYERS> lt_prop3_phi = {{lt_prop3_0_phi,
+                                                                                     lt_prop3_1_phi,
+                                                                                     lt_prop3_2_phi,
+                                                                                     lt_prop3_3_phi,
+                                                                                     lt_prop3_4_phi,
+                                                                                     lt_prop3_5_phi,
+                                                                                     lt_prop3_6_phi,
+                                                                                     lt_prop3_7_phi,
+                                                                                     lt_dummy_phi,
+                                                                                     lt_dummy_phi}};
 
-  static const std::array<const ap_uint<BITSPROPSIGMAETA_A>*, 5> lt_res0_eta1 = {
-      {lt_res0_eta1_0, lt_res0_eta1_1, lt_res0_eta1_2, lt_res0_eta1_3, lt_res0_eta1_4}};
-  static const std::array<const ap_uint<BITSPROPSIGMAETA_A>*, 5> lt_res1_eta1 = {
-      {lt_res1_eta_0, lt_res1_eta_1, lt_res1_eta_2, lt_res1_eta_3, lt_res1_eta_4}};
+  static const std::array<const ap_uint<BITSPROPSIGMACOORD_A>*, NTFLAYERS> lt_res0_phi = {{lt_res0_0_phi,
+                                                                                           lt_res0_1_phi,
+                                                                                           lt_res0_2_phi,
+                                                                                           lt_res0_3_phi,
+                                                                                           lt_res0_4_phi,
+                                                                                           lt_res0_5_phi,
+                                                                                           lt_res0_6_phi,
+                                                                                           lt_res0_7_phi,
+                                                                                           lt_res0_8_phi,
+                                                                                           lt_res0_9_phi}};
+  static const std::array<const ap_uint<BITSPROPSIGMACOORD_B>*, NTFLAYERS> lt_res1_phi = {{lt_res1_0_phi,
+                                                                                           lt_res1_1_phi,
+                                                                                           lt_res1_2_phi,
+                                                                                           lt_res1_3_phi,
+                                                                                           lt_res1_4_phi,
+                                                                                           lt_res1_5_phi,
+                                                                                           lt_res1_6_phi,
+                                                                                           lt_res1_7_phi,
+                                                                                           lt_res1_8_phi,
+                                                                                           lt_res1_9_phi}};
 
-  static const std::array<const ap_uint<BITSPROPSIGMAETA_A>*, 5> lt_res0_eta2 = {
-      {lt_res0_eta2_0, lt_res0_eta2_1, lt_res0_eta2_2, lt_res0_eta2_3, lt_res0_eta2_4}};
+  static const std::array<const ap_uint<BITSPROPETA>*, NTFLAYERS> lt_prop1_eta = {{lt_prop1_0_eta,
+                                                                                     lt_prop1_1_eta,
+                                                                                     lt_prop1_2_eta,
+                                                                                     lt_prop1_3_eta,
+                                                                                     lt_prop1_4_eta,
+                                                                                     lt_prop1_5_eta,
+                                                                                     lt_prop1_6_eta,
+                                                                                     lt_prop1_7_eta,
+                                                                                     lt_prop1_8_eta,
+                                                                                     lt_prop1_9_eta}};
+  static const std::array<const ap_uint<BITSPROPETA>*, NTFLAYERS> lt_prop2_eta = {{lt_prop2_0_eta,
+                                                                                     lt_prop2_1_eta,
+                                                                                     lt_prop2_2_eta,
+                                                                                     lt_prop2_3_eta,
+                                                                                     lt_prop2_4_eta,
+                                                                                     lt_prop2_5_eta,
+                                                                                     lt_prop2_6_eta,
+                                                                                     lt_prop2_7_eta,
+                                                                                     lt_prop2_8_eta,
+                                                                                     lt_prop2_9_eta}};
 
-  static const uint barrellimit[5] = {barrelLimit0_, barrelLimit1_, barrelLimit2_, barrelLimit3_, barrelLimit4_};
-
-  ap_uint<BITSPROPCOORD> prop1_coord1 = 0;
-  ap_uint<BITSPROPCOORD> prop2_coord1 = 0;
-  ap_uint<BITSPROPCOORD> prop3_coord1 = 0;
-  ap_uint<BITSPROPCOORD> prop1_coord2 = 0;
-  ap_uint<BITSPROPCOORD> prop2_coord2 = 0;
-  ap_uint<BITSPROPCOORD> prop3_coord2 = 0;
-  ap_uint<BITSPROPSIGMACOORD_A> res0_coord1 = 0;
-  ap_uint<BITSPROPSIGMACOORD_B> res1_coord1 = 0;
-  ap_uint<BITSPROPSIGMACOORD_A> res0_coord2 = 0;
-  ap_uint<BITSPROPSIGMACOORD_B> res1_coord2 = 0;
-  ap_uint<BITSPROPSIGMAETA_A> res0_eta1 = 0;
-  ap_uint<BITSPROPSIGMAETA_B> res1_eta = 0;
-  ap_uint<BITSPROPSIGMAETA_A> res0_eta2 = 0;
-  ap_uint<1> is_barrel = 0;
-
-  //1 extra bit to sense overflows, 1 for sign
-  ap_int<BITSPROP + 2> dphi_c1 = 0;
-  ap_int<BITSPROP + 2> dphi_c2 = 0;
+  static const std::array<const ap_uint<BITSPROPSIGMAETA_A>*, NTFLAYERS> lt_res0_eta = {{lt_res0_0_eta,
+                                                                                           lt_res0_1_eta,
+                                                                                           lt_res0_2_eta,
+                                                                                           lt_res0_3_eta,
+                                                                                           lt_res0_4_eta,
+                                                                                           lt_res0_5_eta,
+                                                                                           lt_res0_6_eta,
+                                                                                           lt_res0_7_eta,
+                                                                                           lt_res0_8_eta,
+                                                                                           lt_res0_9_eta}};
+  static const std::array<const ap_uint<BITSPROPSIGMAETA_B>*, NTFLAYERS> lt_res1_eta = {{lt_res1_0_eta,
+                                                                                           lt_res1_1_eta,
+                                                                                           lt_res1_2_eta,
+                                                                                           lt_res1_3_eta,
+                                                                                           lt_res1_4_eta,
+                                                                                           lt_res1_5_eta,
+                                                                                           lt_res1_6_eta,
+                                                                                           lt_res1_7_eta,
+                                                                                           lt_res1_8_eta,
+                                                                                           lt_res1_9_eta}};
 
   uint reducedAbsEta = track.abseta() / 8;
 
   //Propagate to layers
-  //assert(layer < 5);
-  //I KNOWINGLY BROKE TPS WHEN CHANGING TFLAYER SCHEME, TEMPORARY HACK HERE SO NO CRASHES
-  layer = 0;
-  prop1_coord1 = lt_prop1_coord1[layer][reducedAbsEta];
-  prop2_coord1 = lt_prop2_coord1[layer][reducedAbsEta];
-  prop3_coord1 = lt_prop3_coord1[layer][reducedAbsEta];
-  prop1_coord2 = lt_prop1_coord2[layer][reducedAbsEta];
-  prop2_coord2 = lt_prop2_coord2[layer][reducedAbsEta];
-  prop3_coord2 = lt_prop3_coord2[layer][reducedAbsEta];
+  ap_uint<BITSPROPCOORD> prop1_phi = lt_prop1_phi[layer][reducedAbsEta];
+  ap_uint<BITSPROPCOORD> prop2_phi = lt_prop2_phi[layer][reducedAbsEta];
+  ap_uint<BITSPROPCOORD> prop3_phi = lt_prop3_phi[layer][reducedAbsEta];
+  ap_uint<BITSPROPSIGMACOORD_A> res0_phi = lt_res0_phi[layer][reducedAbsEta];
+  ap_uint<BITSPROPSIGMACOORD_B> res1_phi = lt_res1_phi[layer][reducedAbsEta];
+  ap_uint<BITSPROPETA> prop1_eta = lt_prop1_eta[layer][reducedAbsEta];
+  ap_uint<BITSPROPETA> prop2_eta = lt_prop2_eta[layer][reducedAbsEta];
+  ap_uint<BITSPROPSIGMAETA_A> res0_eta = lt_res0_eta[layer][reducedAbsEta];
+  ap_uint<BITSPROPSIGMAETA_B> res1_eta = lt_res1_eta[layer][reducedAbsEta];
 
-  res0_coord1 = lt_res0_coord1[layer][reducedAbsEta];
-  res1_coord1 = lt_res1_coord1[layer][reducedAbsEta];
-  res0_coord2 = lt_res0_coord2[layer][reducedAbsEta];
-  res1_coord2 = lt_res1_coord2[layer][reducedAbsEta];
-  res0_eta1 = lt_res0_eta1[layer][reducedAbsEta];
-  res1_eta = lt_res1_eta1[layer][reducedAbsEta];
-  res0_eta2 = lt_res0_eta2[layer][reducedAbsEta];
-  is_barrel = reducedAbsEta < barrellimit[layer] ? 1 : 0;
+  ap_uint<1> is_barrel = reducedAbsEta < BARRELLIMITS[layer] ? 1 : 0;
+  ap_uint<1> is_phib = (is_barrel && PHIBLAYERS[layer]) ? 1 : 0;
 
-  //try inflating res0's
-  //res0_coord1 = 2 * res0_coord1;
-  //res0_coord2 = 2 * res0_coord2;
+  //the functional forms differ between the barrel and endcap parts of a layer
+  uint curvScalePhi = is_barrel ? BITSHIFTCURVSCALEPHIBARREL[layer] : BITSHIFTCURVSCALEPHIENDCAP[layer];
+  bool negativePhiProp3 = is_barrel ? NEGATIVEPHIPROP3BARREL[layer] : NEGATIVEPHIPROP3ENDCAP[layer];
+  uint curvScaleEta = is_barrel ? BITSHIFTCURVSCALEETABARREL[layer] : BITSHIFTCURVSCALEETAENDCAP[layer];
 
   propagation_t out;
   ap_int<BITSTTCURV> k = track.curvature();
   ap_int<BITSPHI> phi = track.phi();
 
+  //depending on how EXACTLY k is given to us (truncation down vs towards 0 vs rounding), this could overflow from maximal negative value
+  //but with this is not a concern at the moment due to the 2 GeV track threshold we currently use with TPS
   ap_uint<BITSTTCURV - 1> absK = 0;
-  ap_uint<1> negativeCurv = 0;
   if (k < 0) {
     absK = ap_uint<BITSTTCURV - 1>(-k);
-    negativeCurv = 1;
   } else {
     absK = ap_uint<BITSTTCURV - 1>(k);
   }
@@ -302,134 +330,169 @@ propagation_t TPSAlgorithm::propagate(const ConvertedTTTrack& track, uint layer)
   ap_uint<2 * BITSTTCURV - 2> k2All = k * k;  //to match firmware
   ap_uint<BITSTTCURV2> k2 = k2All / 2;
 
-  //coord 1 propagation is c*k + d*k^2 for low k, c*k + d*k_cutoff^2 + 2d*k_cutoff*(k - k_cutoff) + e*(k - k_cutoff)^2 for high k (above cutoff)
-  //decomposed into bitshifts here for firmware
-  ap_uint<BITSPROPCOORD + BITSTTCURV - 1> dphi_c1Full = prop1_coord1 * absK;
-  dphi_c1 = dphi_c1Full >> BITSHIFTPROP1C1;
+  //phi propagation, computed for |k| with every term truncated separately and given the sign of -k after
+  //form of propagation is a 2nd order taylor series with recentering past a cutoff
+  //phi propagation is -sign(k) * (c*|k| + d*k^2) for |k| up to a cutoff, -sign(k) * (c*|k| + d*k_cutoff^2 + 2d*k_cutoff*(|k| - k_cutoff) + s*e*(|k| - k_cutoff)^2) above it
+  //here terms are rearranged to -sign(k) * (c|k| + 2*d*k_cutoff*|k| - d*k_cutoff^2 + s*e*(k**2 + k_cutoff^2 - 2*k_cutoff*|k|))
+  //bit widths of each constituent dphi follow from the widths of its operands in PropagationBits
+  ap_int<Bits::BITSDPHI> dphi = 0;
+  ap_uint<Bits::BITSDPHI1> dphi1 = 0;
+  ap_uint<Bits::BITSDPHI2> dphi2 = 0;
+  ap_uint<Bits::BITSDPHI3> dphi3 = 0;
 
-  if (absK <= (1 << BITSHIFTCURVSCALEC1)) {
-    ap_uint<BITSPROPCOORD + 2 * BITSTTCURV - 2> dphi2_c1Full = prop2_coord1 * k2;
-    dphi_c1 += (dphi2_c1Full >> (BITSHIFTPROP2C1 - 1));  //- because k2 already did one shift
+  ap_uint<BITSPROPCOORDFULLK> dphi1Full = prop1_phi * absK;
+  dphi1 = dphi1Full >> BITSHIFTPHIPROP1;
+
+  if (absK <= (1 << curvScalePhi)) {
+
+    ap_uint<BITSPROPCOORDFULLK2> dphi2Full = prop2_phi * k2;
+    dphi2 = dphi2Full >> (BITSHIFTPHIPROP2[layer] - 1); //because k2 already did one shift
+
+    dphi = dphi1 + dphi2;
+
   } else {
-    ap_uint<BITSPROPCOORD + 2 * BITSTTCURV - 2 + BITSHIFTCURVSCALEC1 + 1> dphi2A_c1Full = prop2_coord1 * absK;
-    dphi_c1 += ((dphi2A_c1Full << (BITSHIFTCURVSCALEC1 + 1)) >> BITSHIFTPROP2C1);
-    ap_uint<BITSPROPCOORD + 2 * BITSHIFTCURVSCALEC1> dphi2B_c1Full = prop2_coord1;
-    dphi_c1 -= (dphi2B_c1Full << (2 * BITSHIFTCURVSCALEC1)) >> BITSHIFTPROP2C1;
 
-    ap_uint<BITSTTCURV2 + 1> k2pad = k2;
-    ap_uint<BITSTTCURV - 1 + BITSHIFTCURVSCALEC1 + 1> absKpad = absK;
-    ap_uint<BITSPROPCOORD + 2 * BITSTTCURV - 2> dphi3_c1Full =
-        (k2pad << 1) + (1 << (2 * BITSHIFTCURVSCALEC1)) - (absKpad << (BITSHIFTCURVSCALEC1 + 1));
-    dphi3_c1Full *= prop3_coord1;
-    dphi_c1 += (dphi3_c1Full >> BITSHIFTPROP3C1);
-  }
+    ap_uint<BITSPROPCOORDFULLK> dphi2Full = prop2_phi * absK;
+    dphi2 = dphi2Full >> (BITSHIFTPHIPROP2[layer] - (curvScalePhi + 1)); //bitshiftphiprop2 should always be larger
 
-  if (dphi_c1 > PROPMAX)  //c1 should only propagate in one direction, no abs needed
-    dphi_c1 = PROPMAX;
+    ap_uint<Bits::BITSDPHI3FULL> dphi3Full = prop2_phi;
+    dphi3 = (dphi3Full << (2 * curvScalePhi)) >> BITSHIFTPHIPROP2[layer];
 
-  //subtract the magnitude for positive k, add the magnitude for negative k
-  if (negativeCurv == 0)
-    dphi_c1 = -dphi_c1;
+    if constexpr (!Bits::hasDphi4) {
 
-  out.coord1 = ((phi + dphi_c1) >> PHISHIFT);
+      dphi = dphi1 + dphi2 - dphi3;
 
-  //coord 2 propagation is of the same functional form as coord 1 but now the 3rd coefficient e can be negative and the cutoff curvatures vary as a function of tflayer
-  //in particular layer 1 has a cutoff that is not an exponent of 2 so we store it as a difference of exponents of 2 below (2^LEADS - 2^CORRS)
-  ap_uint<BITSPROPCOORD + BITSTTCURV - 1> dphi_c2Full = prop1_coord2 * absK;
-  dphi_c2 = dphi_c2Full >> BITSHIFTPROP1C2;
-
-  if (absK <= ((1 << (BITSHIFTCURVSCALEC2LEADS[layer])) - (1 << (BITSHIFTCURVSCALEC2CORRS[layer])))) {
-    ap_uint<BITSPROPCOORD + 2 * BITSTTCURV - 2> dphi2_c2Full = prop2_coord2 * k2;
-    dphi_c2 += (dphi2_c2Full >> (BITSHIFTPROP2C2 - 1));  //-1 because k2 already did one shift
-  } else {
-    ap_uint<BITSTTCURV2 + 1> k2pad = k2;
-    ap_uint<BITSTTCURV - 1 + BITSTTCURV> absKpad = absK;  //bitsttcurv gives enough padding
-
-    ap_uint<BITSPROPCOORD + 2 * BITSTTCURV - 2> dphi2_c2Full =
-        (absKpad << (BITSHIFTCURVSCALEC2LEADS[layer] + 1)) - (1 << (2 * BITSHIFTCURVSCALEC2LEADS[layer]));
-    if (BITSHIFTCURVSCALEC2CORRS[layer] != 0) {
-      dphi2_c2Full += (1 << (BITSHIFTCURVSCALEC2LEADS[layer] + BITSHIFTCURVSCALEC2CORRS[layer] + 1));
-      dphi2_c2Full -=
-          ((absKpad << (BITSHIFTCURVSCALEC2CORRS[layer] + 1)) + (1 << (2 * BITSHIFTCURVSCALEC2CORRS[layer])));
-    }
-    dphi_c2 += (dphi2_c2Full >> BITSHIFTPROP2C2);
-
-    ap_uint<BITSPROPCOORD + 2 * BITSTTCURV - 2> dphi3_c2Full = (k2pad << 1) +
-                                                               (1 << (2 * BITSHIFTCURVSCALEC2LEADS[layer])) -
-                                                               (absKpad << (BITSHIFTCURVSCALEC2LEADS[layer] + 1));
-    if (BITSHIFTCURVSCALEC2CORRS[layer] != 0) {
-      dphi3_c2Full +=
-          ((1 << (2 * BITSHIFTCURVSCALEC2CORRS[layer])) + (absKpad << (BITSHIFTCURVSCALEC2CORRS[layer] + 1)));
-      dphi3_c2Full -= (1 << (BITSHIFTCURVSCALEC2LEADS[layer] + BITSHIFTCURVSCALEC2CORRS[layer] + 1));
-    }
-    dphi3_c2Full *= prop3_coord2;
-    if (layer == 0 or layer == 4) {
-      dphi_c2 += (dphi3_c2Full >> BITSHIFTPROP3C2);
     } else {
-      dphi_c2 -= (dphi3_c2Full >> BITSHIFTPROP3C2);
+
+      ap_uint<BITSTTCURV2> absKpad = absK;
+      ap_uint<BITSTTCURV2> kDiff2 = k2 + ap_uint<BITSTTCURV2>(1 << (2 * curvScalePhi - 1)) - (absKpad << curvScalePhi);
+      ap_uint<BITSPROPCOORDFULLK2> dphi4Full = prop3_phi * kDiff2;
+      ap_uint<Bits::BITSDPHI4> absdphi4 = dphi4Full >> (BITSHIFTPHIPROP3[layer] - 1);
+      ap_int<Bits::BITSDPHI4 + 1> dphi4 = 0;
+      if (negativePhiProp3)
+        dphi4 = -(ap_int<Bits::BITSDPHI4 + 1>(absdphi4));
+      else
+        dphi4 = ap_int<Bits::BITSDPHI4 + 1>(absdphi4);
+
+      dphi = dphi1 + dphi2 - dphi3 + dphi4;
+
     }
   }
 
-  if (dphi_c2 > PROPMAX)
-    dphi_c2 = PROPMAX;
-  else if (dphi_c2 < -PROPMAX)
-    dphi_c2 = -PROPMAX;
+  if (dphi > DELTACOORDMAX)
+    dphi = DELTACOORDMAX;
+  else if (dphi < -DELTACOORDMAX)
+    dphi = -DELTACOORDMAX;
 
-  //subtract the magnitude for positive k, add the magnitude for negative k
-  if (negativeCurv == 0)
-    dphi_c2 = -dphi_c2;
+  //subtract the "magnitude" (can be negative for phib) for positive k, add the "magnitude" for negative k
+  if (k > 0)
+    dphi = -dphi;
 
-  if (is_barrel)
-    out.coord2 = (dphi_c2 >> PHISHIFT);
+  //the barrel bending angle is propagated on its own, not added to the track phi
+  //phib is calibrated in units of 2/4096 rad, the same precision relative to phib stubs as phi is to phi stubs
+  if (is_phib)
+    out.coord = (ap_int<BITSDELTACOORD + 1>(dphi) >> PHISHIFT);
   else
-    out.coord2 = ((phi + dphi_c2) >> PHISHIFT);
+    out.coord = ((phi + ap_int<BITSDELTACOORD + 1>(dphi)) >> PHISHIFT);
 
-  ap_uint<BITSPROPSIGMACOORD_B + BITSTTCURV - 1> s1kFull = res1_coord1 * absK;
-  ap_uint<BITSPROPSIGMACOORD_B + BITSTTCURV - 1 - BITSHIFTRES1> s1k = res0_coord1 + (s1kFull >> BITSHIFTRES1);
-  s1k = s1k >> PHISHIFT;
-  if (s1k >= SIGMAMAX)
-    out.sigma_coord1 = SIGMAMAX;
-  else if (s1k < SIGMAMIN)
-    out.sigma_coord1 = SIGMAMIN;
+  ap_uint<BITSPROPSIGMACOORD_B + BITSTTCURV - 1> bkphiFull = res1_phi * absK;
+  ap_uint<BITSPROPSIGMACOORD_B + BITSTTCURV - BITSHIFTPHIRES1[layer]> resphiFull = res0_phi + (bkphiFull >> BITSHIFTPHIRES1[layer]);
+  ap_uint<BITSPROPSIGMACOORD_B + BITSTTCURV - BITSHIFTPHIRES1[layer] - PHISHIFT> resphi = resphiFull >> PHISHIFT;
+  if (resphi > SIGMACOORDMAX)
+    out.sigma_coord = SIGMACOORDMAX;
+  else if (resphi < SIGMACOORDMIN)
+    out.sigma_coord = SIGMACOORDMIN;
   else
-    out.sigma_coord1 = s1k;
+    out.sigma_coord = resphi;
 
-  ap_uint<BITSPROPSIGMACOORD_B + BITSTTCURV - 1> s2kFull = res1_coord2 * absK;
-  ap_uint<BITSPROPSIGMACOORD_B + BITSTTCURV - 1 - BITSHIFTRES1> s2k = res0_coord2 + (s2kFull >> BITSHIFTRES1);
-  s2k = s2k >> PHISHIFT;
-  if (s2k >= SIGMAMAX)
-    out.sigma_coord2 = SIGMAMAX;
-  else if (s2k < SIGMAMIN)
-    out.sigma_coord2 = SIGMAMIN;
-  else
-    out.sigma_coord2 = s2k;
+  //eta propagation, computed for |k| with every term truncated separately and pushing |eta| outwards
+  //bit widths follow from the widths of the operands in PropagationBits, with a sign bit to handle truncation giving -1 rarely
+  //barrel outermost station (layers 6 and 7) stubs have no theta digi ==> handle separately explicitly
+  //eta prop is like c*k^2 below cutoff or c*k_cutoff^2 + 2*c*k_cutoff*(|k|-k_cutoff) + d*(k-k_cutoff)^2
+  //rearranged to (d-c)*k_cutoff^2 + (c-d)*|k|*2*k_cutoff + d*k^2
 
-  ap_int<BITSETA> eta = track.eta();
-  out.eta = eta / ETADIVIDER;
+  ap_uint<BITSPROPSIGMAETA_B + BITSTTCURV - BITSHIFTETARES1 - ETASHIFT> reseta = 7; //only initialized here for verbose printout to cleanly see it for barrel4 case
+  if (BARREL4TFLAYER[layer] && is_barrel) {
 
-  ap_uint<BITSPROPSIGMAETA_B + BITSTTCURV2> resetak = (res1_eta * k2) >> 23;
-  ap_ufixed<BITSSIGMAETA, BITSSIGMAETA, AP_TRN_ZERO, AP_SAT_SYM> sigma_eta1 = res0_eta1 + resetak;
-  out.sigma_eta1 = ap_uint<BITSSIGMAETA>(sigma_eta1);
-  ap_ufixed<BITSSIGMAETA, BITSSIGMAETA, AP_TRN_ZERO, AP_SAT_SYM> sigma_eta2 = res0_eta2 + resetak;
-  out.sigma_eta2 = ap_uint<BITSSIGMAETA>(sigma_eta2);
+    out.eta = track.eta() / (1 << ETASHIFT);
+    out.sigma_eta = 7; //halfway across one wheel since all hits will go to wheel center
+
+  } else {
+
+    ap_int<Bits::BITSDETA + 1> deta = 0; //signed to handle accidental -1 from truncation in small propagations
+    if (absK <= (1 << curvScaleEta)) {
+
+      ap_uint<BITSPROPETAFULLK2> detaFull = (prop1_eta * k2);
+      deta = detaFull >> (BITSHIFTETAPROP1[layer] - 1);
+
+    } else {
+
+      ap_uint<Bits::BITSPROP2ETAPAD> prop2_eta_pad = prop2_eta;
+      ap_uint<Bits::BITSPROP2ETAPAD> prop2_eta_shift = prop2_eta_pad << (BITSHIFTETAPROP1[layer] - BITSHIFTETAPROP2[layer]); //always have shift1 > shift2
+      ap_int<Bits::BITSPROPETADIFF> propdiff = prop2_eta_shift - prop1_eta;
+      ap_int<Bits::BITSDETA1FULL> deta1Full = propdiff;
+      ap_int<Bits::BITSDETA1> deta1 = deta1Full << (int(2 * curvScaleEta - BITSHIFTETAPROP1[layer])); //can be left or right shift
+
+      ap_int<Bits::BITSDETA2FULL> deta2Full = -propdiff * absK;
+      ap_int<Bits::BITSDETA2> deta2 = deta2Full >> (BITSHIFTETAPROP1[layer] - curvScaleEta - 1); //always net right shift
+
+      ap_uint<BITSPROPETAFULLK2> deta3Full = prop2_eta * k2;
+      ap_uint<Bits::BITSDETA3> deta3 = deta3Full >> (BITSHIFTETAPROP2[layer] - 1);
+
+      deta = deta1 + deta2 + deta3;
+
+    }
+
+    if (deta > DELTAETAMAX)
+      deta = DELTAETAMAX;
+    else if (deta < 0)
+      deta = 0;
+    
+    //this sum can't overflow since high eta propagations are small
+    ap_uint<BITSSTUBETA - 1> abspropeta = (track.abseta() + ap_uint<BITSDELTAETA>(deta)) >> ETASHIFT;
+    if (track.eta() > 0)
+      out.eta = abspropeta;
+    else
+      out.eta = -abspropeta;
+
+    ap_uint<BITSPROPSIGMAETA_A + BITSHIFTETARES0[layer]> res0_eta_pad = res0_eta;
+    ap_uint<BITSPROPSIGMAETA_A + BITSHIFTETARES0[layer]> aeta = res0_eta_pad << BITSHIFTETARES0[layer];
+    ap_uint<BITSPROPSIGMAETA_B + BITSTTCURV - 1> bketaFull = res1_eta * absK;
+    ap_uint<BITSPROPSIGMAETA_B + BITSTTCURV - BITSHIFTETARES1> resetaFull = aeta + (bketaFull >> BITSHIFTETARES1);
+    reseta = resetaFull >> ETASHIFT;
+    if (reseta > SIGMAETAMAX)
+      out.sigma_eta = SIGMAETAMAX;
+    else if (reseta < SIGMAETAMIN)
+      out.sigma_eta = SIGMAETAMIN;
+    else
+      out.sigma_eta = reseta;
+  }
 
   out.valid = 1;
   out.is_barrel = is_barrel;
 
   if (verbose_ == 1) {
     edm::LogInfo("TPSAlgo") << "Propagating to layer " << int(layer) << ":is barrel=" << out.is_barrel.to_int()
-                            << "  coords=" << out.coord1.to_int() << "+-" << out.sigma_coord1.to_int() << " , "
-                            << out.coord2.to_int() << " +-" << out.sigma_coord2.to_int()
-                            << " etas = " << out.eta.to_int() << " +- " << out.sigma_eta1.to_int() << " +-"
-                            << out.sigma_eta2.to_int();
+                            << " is phib=" << is_phib.to_int() << "  coord=" << out.coord.to_int() << "+-"
+                            << out.sigma_coord.to_int() << " eta = " << out.eta.to_int() << " +- "
+                            << out.sigma_eta.to_int();
 
-    edm::LogInfo("TPSAlgo") << "----- breakout of sigma 1 : constant=" << res0_coord1.to_int()
-                            << " slope=" << res1_coord1.to_int() << " before division=" << s1k.to_int();
+    edm::LogInfo("TPSAlgo") << "----- breakout of sigma coord : constant=" << res0_phi.to_int()
+                            << " slope=" << res1_phi.to_int() << " before division=" << resphi.to_int();
 
-    edm::LogInfo("TPSAlgo") << "----- breakout of sigma 2 : constant=" << res0_coord2.to_int()
-                            << " slope=" << res1_coord2.to_int() << " before division=" << s2k.to_int();
+    edm::LogInfo("TPSAlgo") << "----- breakout of sigma eta : constant=" << res0_eta.to_int()
+                            << " slope=" << res1_eta.to_int() << " before division=" << reseta.to_int();
   }
   return out;
+}
+
+propagation_t TPSAlgorithm::propagate(const ConvertedTTTrack& track, uint layer) const {
+  //each layer has its own instance of the propagation with bit widths sized for that layer
+  static constexpr auto propagateLayer = []<unsigned int... layers>(std::integer_sequence<unsigned int, layers...>) {
+    return std::array<propagation_t (TPSAlgorithm::*)(const ConvertedTTTrack&) const, NTFLAYERS>{
+        {&TPSAlgorithm::propagate<layers>...}};
+  }(std::make_integer_sequence<unsigned int, NTFLAYERS>{});
+  return (this->*propagateLayer[layer])(track);
 }
 
 ap_uint<BITSSIGMAETA + 1> TPSAlgorithm::deltaEta(const ap_int<BITSSTUBETA>& eta1,
@@ -455,109 +518,60 @@ ap_uint<BITSSIGMACOORD + 1> TPSAlgorithm::deltaCoord(const ap_int<BITSSTUBCOORD>
 
 match_t TPSAlgorithm::match(const propagation_t prop, const l1t::MuonStubRef& stub, uint trackID) const {
   if (verbose_ == 1) {
-    edm::LogInfo("TPSAlgo") << "Matching to coord1=" << stub->coord1() << " coord2=" << stub->coord2()
-                            << " eta1=" << stub->eta1() << " eta2=" << stub->eta2();
+    edm::LogInfo("TPSAlgo") << "Matching to coord=" << stub->coord1() << " eta=" << stub->eta1();
 
     stub->print();
   }
-  //Matching of Coord1
-  ap_uint<1> coord1Matched;
-  ap_uint<BITSSIGMACOORD + 1> deltaCoord1 = deltaCoord(prop.coord1, stub->coord1());
-  if (deltaCoord1 <= prop.sigma_coord1 && (stub->quality() & 0x1)) {
-    coord1Matched = 1;
+  //Matching of Coord
+  ap_uint<1> coordMatched;
+  ap_uint<BITSSIGMACOORD + 1> deltaCoord1 = deltaCoord(prop.coord, stub->coord1());
+  if (deltaCoord1 <= prop.sigma_coord && (stub->quality() & 0x1)) {
+    coordMatched = 1;
   } else {
-    coord1Matched = 0;
+    coordMatched = 0;
   }
+  //probably not necessary to explicitly enforce - in the phib layers a barrel bending angle can only be compared to a barrel propagation and vice versa
+  //leaving it in for now
+  if (PHIBLAYERS[stub->tfLayer()] && (prop.is_barrel != stub->isBarrel()))
+    coordMatched = 0;
   if (verbose_ == 1)
-    edm::LogInfo("TPSAlgo") << "Coord1 matched=" << coord1Matched.to_int() << " delta=" << deltaCoord1.to_int()
-                            << " res=" << prop.sigma_coord1.to_int();
+    edm::LogInfo("TPSAlgo") << "Coord matched=" << coordMatched.to_int() << " delta=" << deltaCoord1.to_int()
+                            << " res=" << prop.sigma_coord.to_int();
 
-  //Matching of Coord2
-  ap_uint<1> coord2Matched;
-  ap_uint<BITSSIGMACOORD + 1> deltaCoord2 = deltaCoord(prop.coord2, stub->coord2());
-  if (deltaCoord2 <= prop.sigma_coord2 && (stub->quality() & 0x2)) {
-    coord2Matched = 1;
-  } else {
-    coord2Matched = 0;
-  }
-  if (verbose_ == 1)
-    edm::LogInfo("TPSAlgo") << "Coord2 matched=" << coord2Matched.to_int() << " delta=" << deltaCoord2.to_int()
-                            << " res=" << prop.sigma_coord2.to_int();
+  //Matching of Eta
 
-  //Matching of Eta1
-
-  ap_uint<1> eta1Matched;
+  ap_uint<1> etaMatched;
 
   //if we have really bad quality[Barrel no eta]
   //increase the resolution
-  ap_ufixed<BITSSIGMAETA, BITSSIGMAETA, AP_TRN_ZERO, AP_SAT_SYM> prop_sigma_eta1;
-  if (stub->etaQuality() == 0 || stub->isBarrel())
-    prop_sigma_eta1 = prop.sigma_eta1 + 6;
+  ap_ufixed<BITSSIGMAETA, BITSSIGMAETA, AP_TRN_ZERO, AP_SAT_SYM> prop_sigma_eta;
+  if ((stub->etaQuality() == 0) && stub->isBarrel())
+    prop_sigma_eta = BARRELHALFWIDTHS[stub->tfLayer()]; //halfway across a wheel
   else
-    prop_sigma_eta1 = prop.sigma_eta1;
+    prop_sigma_eta = prop.sigma_eta;
 
   ap_uint<BITSSIGMAETA + 1> deltaEta1 = deltaEta(prop.eta, stub->eta1());
-  if (deltaEta1 <= prop_sigma_eta1 && (stub->etaQuality() == 0 || stub->isBarrel() || (stub->etaQuality() & 0x1)))
-    eta1Matched = 1;
+  if (deltaEta1 <= prop_sigma_eta) //need to revisit this if etaQuality ever varies in the endcap
+    etaMatched = 1;
   else
-    eta1Matched = 0;
+    etaMatched = 0;
 
   if (verbose_ == 1)
-    edm::LogInfo("TPSAlgo") << "eta1 matched=" << eta1Matched.to_int() << " delta=" << deltaEta1.to_int()
-                            << " res=" << prop_sigma_eta1.to_int();
+    edm::LogInfo("TPSAlgo") << "eta matched=" << etaMatched.to_int() << " delta=" << deltaEta1.to_int()
+                            << " res=" << prop_sigma_eta.to_int();
 
-  //Matching of Eta2
-
-  ap_uint<1> eta2Matched;
-
-  ap_uint<BITSSIGMAETA + 1> deltaEta2 = deltaEta(prop.eta, stub->eta2());
-  if (deltaEta2 <= prop.sigma_eta2 && (stub->etaQuality() & 0x2) && stub->isEndcap())
-    eta2Matched = 1;
-  else
-    eta2Matched = 0;
   match_t out;
   //out.id = trackID; //dont think we ever use track ID in tps
   out.id = stub->address();
 
-  if (verbose_ == 1)
-    edm::LogInfo("TPSAlgo") << "eta2 matched=" << eta2Matched.to_int() << " delta=" << deltaEta2.to_int()
-                            << " res=" << prop.sigma_eta2.to_int();
+  //each stub now carries a single coordinate and eta, both have to be matched
+  //barrel phib stubs are additionally required to come with their matched phi partner when the best matches are chosen
+  out.valid = (coordMatched == 1 && etaMatched == 1) ? 1 : 0;
+  if (out.valid == 0)
+    out.quality = 0;
+  else
+    out.quality = 7 - deltaCoord1/4;
 
-  //Note I divided by 4 because of the new coordinate. Make it automatic
-
-  //if barrel, coord1 has to always be matched, coord2 maybe and eta1 is needed if etaQ=0 or then the one that depends on eta quality
-  if (prop.is_barrel) {
-    out.valid = (coord1Matched == 1 && (eta1Matched == 1 || eta2Matched == 1)) ? 1 : 0;
-    if (out.valid == 0) {
-      out.quality = 0;
-    } else {
-      out.quality = 32 - deltaCoord1 / 4;  //do we really need to divide by 4?
-      if (coord2Matched == 1) {
-        out.quality += 32 - deltaCoord2 / 4;
-        out.valid = 3;
-      }
-    }
-  }
-  //if endcap each coordinate is independent except the case where phiQuality=1 and etaQuality==3
-  else {
-    bool match1 = (coord1Matched == 1 && eta1Matched == 1);
-    bool match2 = (coord2Matched == 1 && eta2Matched == 1);
-    bool match3 =
-        (coord1Matched == 1 && (eta1Matched || eta2Matched) && stub->etaQuality() == 3 && stub->isEndcap() && stub->quality() == 1);
-    out.valid = (match1 || match2 || match3) ? 1 : 0;
-    if (out.valid == 0)
-      out.quality = 0;
-    else {
-      out.quality = 0;
-      if (match1 || match3)
-        out.quality += 32 - deltaCoord1 / 4;
-      if (match2) {
-        out.quality += 32 - deltaCoord2 / 4;
-        if (match1 || match3)
-          out.valid = 3;
-      }
-    }
-  }
   if (verbose_ == 1)
     edm::LogInfo("TPSAlgo") << "GlobalMatchQuality = " << out.quality.to_int();
   out.stubRef = stub;
@@ -591,14 +605,14 @@ void TPSAlgorithm::matchingInfos(const std::vector<match_t>& matchInfo,
       muon.addStub(b.stubRef, b.valid, b.quality);
       if (b.isGlobal)
         muon.addMuonRef(b.muRef);
-      quality += b.quality;
+      quality += b.quality + 25; //per layer contributions max at 32
     }
   }
 }
 
 PreTrackMatchedMuon TPSAlgorithm::processTrack(const ConvertedTTTrack& track,
                                                const l1t::MuonStubRefVector& stubs) const {
-  std::array<std::vector<match_t>, 6> matchInfos;
+  std::array<std::vector<match_t>, NTFLAYERS> matchInfos;
 
   if (verbose_ == 1 && !stubs.empty()) {
     edm::LogInfo("TPSAlgo") << "-----------processing new track----------";
@@ -606,7 +620,7 @@ PreTrackMatchedMuon TPSAlgorithm::processTrack(const ConvertedTTTrack& track,
   }
   for (const auto& stub : stubs) {
     match_t m = propagateAndMatch(track, stub, 0);
-    if (m.valid != 0 && stub->tfLayer() < 6) {
+    if (m.valid != 0) {
       matchInfos[stub->tfLayer()].push_back(m);
     }
   }
@@ -616,8 +630,16 @@ PreTrackMatchedMuon TPSAlgorithm::processTrack(const ConvertedTTTrack& track,
   ap_uint<BITSMATCHQUALITY> quality = 0;
   PreTrackMatchedMuon muon(track.charge(), track.pt(), track.eta(), track.phi(), track.z0(), track.d0());
 
-  for (auto&& m : matchInfos)
-    matchingInfos(m, muon, quality);
+  for (uint layer = 0; layer < NTFLAYERS; ++layer) {
+    std::vector<match_t> candidates;
+    for (const auto& m : matchInfos[layer]) {
+      //in principle bending angle matches should be gated on something like this, but maybe revisit for firmware
+      if (isPhibStub(m.stubRef) && m.id != muon.stubID(layer - 1))
+        continue;
+      candidates.push_back(m);
+    }
+    matchingInfos(candidates, muon, quality);
+  }
 
   muon.setOfflineQuantities(track.offline_pt(), track.offline_eta(), track.offline_phi());
   muon.setTrkPtr(track.trkPtr());
@@ -678,9 +700,7 @@ PreTrackMatchedMuon TPSAlgorithm::processTrack(const ConvertedTTTrack& track,
     for (const auto& stub : stubs) {
       edm::LogInfo("TPSAlgo") << "    "
                               << "layer=" + to_string(stub->tfLayer()) + ", "
-                              << "coord1=" + to_string(stub->coord1()) + ", "
-                              << "coord2=" + to_string(stub->coord2()) + ", "
-                              << "eta1=" + to_string(stub->eta1()) + ", " << "eta2=" + to_string(stub->eta2()) + ", "
+                              << "coord=" + to_string(stub->coord1()) + ", " << "eta=" + to_string(stub->eta1()) + ", "
                               << "quality=" + to_string(stub->quality()) + ", "
                               << "etaQuality=" + to_string(stub->etaQuality()) + ", "
                               << "id=" + to_string(stub->address()) + ", " << std::flush;
@@ -704,9 +724,7 @@ PreTrackMatchedMuon TPSAlgorithm::processTrack(const ConvertedTTTrack& track,
       match_t tempmatch = propagateAndMatch(track, stub, 0);  //want to verify details of match as well as stub
       edm::LogInfo("TPSAlgo") << "    "
                               << "layer=" + to_string(stub->tfLayer()) + ", "
-                              << "coord1=" + to_string(stub->coord1()) + ", "
-                              << "coord2=" + to_string(stub->coord2()) + ", "
-                              << "eta1=" + to_string(stub->eta1()) + ", " << "eta2=" + to_string(stub->eta2()) + ", "
+                              << "coord=" + to_string(stub->coord1()) + ", " << "eta=" + to_string(stub->eta1()) + ", "
                               << "phiQuality=" + to_string(stub->quality()) + ", "
                               << "etaQuality=" + to_string(stub->etaQuality()) + ", "
                               << "id=" + to_string(stub->address()) + ", "
@@ -720,50 +738,78 @@ PreTrackMatchedMuon TPSAlgorithm::processTrack(const ConvertedTTTrack& track,
   return muon;
 }
 
-ap_uint<5> TPSAlgorithm::cleanMuon(const PreTrackMatchedMuon& mu, const PreTrackMatchedMuon& other, bool eq) const {
-  ap_uint<5> valid = 0;
-  ap_uint<5> overlap = 0;
+//duplicate L1 tracks of the same muon pick up the same stubs but differ slightly in their track parameters
+//without a tolerance they tie in quality, neither is strictly better, and cleanMuon removes both
+bool TPSAlgorithm::isDuplicate(const PreTrackMatchedMuon& mu, const PreTrackMatchedMuon& other) const {
+
+  ap_uint<BITSPT> minPt; //need to do this with min of pt to have deterministic behavior for pairs just within the threshold
+  bool ptLower = mu.pt() < other.pt();
+  if (ptLower)
+    minPt = mu.pt();
+  else
+    minPt = other.pt();
+  ap_uint<BITSPT> ptTol = minPt >> DUPLICATEPTRELSHIFT;
+  ap_int<BITSPT + 1> signeddPt = other.pt() - mu.pt();
+  ap_uint<BITSPT> dPt;
+  if (ptLower)
+    dPt = signeddPt;
+  else
+    dPt = -signeddPt;
+  bool ptDuplicate = dPt <= ptTol;
+
+  //phi is periodic
+  ap_int<BITSPHI> signeddPhi = mu.phi() - other.phi();
+  ap_uint<BITSPHI> dPhi;
+  if (signeddPhi > 0)
+    dPhi = signeddPhi;
+  else
+    dPhi = -signeddPhi;
+  bool phiDuplicate = dPhi <= DUPLICATEPHITOL;
+
+  ap_int<BITSETA + 1> signeddEta = mu.eta() - other.eta();
+  ap_uint<BITSETA> dEta;
+  if (signeddEta > 0)
+    dEta = signeddEta;
+  else
+    dEta = -signeddEta;
+  bool etaDuplicate = dEta <= DUPLICATEETATOL;
+
+  ap_int<BITSZ0 + 1> signeddZ0 = mu.z0() - other.z0();
+  ap_uint<BITSZ0> dZ0;
+  if (signeddZ0 > 0)
+    dZ0 = signeddZ0;
+  else
+    dZ0 = -signeddZ0;
+  bool z0Duplicate = dZ0 <= DUPLICATEZ0TOL;
+
+  return ((mu.charge() == other.charge()) && ptDuplicate && phiDuplicate && etaDuplicate && z0Duplicate &&
+          (mu.d0() == other.d0()) && (mu.beta() == other.beta()) && (mu.isGlobalMuon() == other.isGlobalMuon()) &&
+          (mu.stubIDs() == other.stubIDs()));
+}
+
+ap_uint<NTFLAYERS> TPSAlgorithm::cleanMuon(const PreTrackMatchedMuon& mu,
+                                           const PreTrackMatchedMuon& other,
+                                           bool eq) const {
+  ap_uint<NTFLAYERS> valid = 0;
+  ap_uint<NTFLAYERS> overlap = 0;
   constexpr int bittest = 0xfff;  // 4095, corresponding to 11bits
-  if (mu.stubID0() != bittest) {
-    valid = valid | 0x1;
-    if (mu.stubID0() == other.stubID0())
-      overlap = overlap | 0x1;
-  }
-  if (mu.stubID1() != bittest) {
-    valid = valid | 0x2;
-    if (mu.stubID1() == other.stubID1())
-      overlap = overlap | 0x2;
-  }
-  if (mu.stubID2() != bittest) {
-    valid = valid | 0x4;
-    if (mu.stubID2() == other.stubID2())
-      overlap = overlap | 0x4;
-  }
-  if (mu.stubID3() != bittest) {
-    valid = valid | 0x8;
-    if (mu.stubID3() == other.stubID3())
-      overlap = overlap | 0x8;
-  }
-  if (mu.stubID4() != bittest) {
-    valid = valid | 0x10;
-    if (mu.stubID4() == other.stubID4())
-      overlap = overlap | 0x10;
+  for (uint i = 0; i < NTFLAYERS; ++i) {
+    if (mu.stubID(i) != bittest) {
+      valid = valid | (1 << i);
+      if (mu.stubID(i) == other.stubID(i))
+        overlap = overlap | (1 << i);
+    }
   }
 
   if (verbose_ == 1) {
-    edm::LogInfo("TPSAlgo") << "source ID0: " << mu.stubID0() << "\n"
-                            << "source ID1: " << mu.stubID1() << "\n"
-                            << "source ID2: " << mu.stubID2() << "\n"
-                            << "source ID3: " << mu.stubID3() << "\n"
-                            << "source ID4: " << mu.stubID4() << "\n"
-                            << "other ID0: " << other.stubID0() << "\n"
-                            << "other ID1: " << other.stubID1() << "\n"
-                            << "other ID2: " << other.stubID2() << "\n"
-                            << "other ID3: " << other.stubID3() << "\n"
-                            << "other ID4: " << other.stubID4() << "\n"
-                            << "valid: " << valid << "\n"
-                            << "overlap: " << overlap << "\n"
-                            << std::endl;
+    edm::LogInfo out("TPSAlgo");
+    for (uint i = 0; i < NTFLAYERS; ++i)
+      out << "source ID" << i << ": " << mu.stubID(i) << "\n";
+    for (uint i = 0; i < NTFLAYERS; ++i)
+      out << "other ID" << i << ": " << other.stubID(i) << "\n";
+    out << "valid: " << valid << "\n"
+        << "overlap: " << overlap << "\n"
+        << std::endl;
   }
 
   if ((eq && (mu.quality() >= other.quality())) || ((!eq) && (mu.quality() > other.quality())))
@@ -784,7 +830,7 @@ std::vector<PreTrackMatchedMuon> TPSAlgorithm::clean(const std::vector<PreTrackM
     if (verbose_ == 1)
       muons[i].print();
 
-    ap_uint<5> mask = 0x1f;
+    ap_uint<NTFLAYERS> mask = 0x3ff;
     for (uint j = 0; j < muons.size(); ++j) {
       if (i == j)
         continue;
